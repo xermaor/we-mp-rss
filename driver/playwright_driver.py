@@ -182,6 +182,7 @@ class PlaywrightController:
                 print_info(f"反爬虫配置已应用: mobile_mode={self.mobile_mode}")
 
         except Exception as e:
+            await self.close()
             print_error(f"启动浏览器失败: {str(e)}")
             raise
 
@@ -314,38 +315,40 @@ class PlaywrightController:
         关闭浏览器(异步)
         """
         start_time = time.time()
-        
-        try:
-            if self._page:
-                await self._page.close()
-                self._page = None
-                
-            if self._context:
-                await self._context.close()
-                self._context = None
-                
-            if self._browser:
-                await self._browser.close()
-                self._browser = None
-                
-            if self._playwright:
-                await self._playwright.stop()
-                self._playwright = None
-                
-            # 记录清理时间
-            cleanup_time = time.time() - start_time
-            self.metrics.cleanup_count += 1
-            self.metrics.avg_cleanup_time = (
-                (self.metrics.avg_cleanup_time * (self.metrics.cleanup_count - 1) + cleanup_time)
-                / self.metrics.cleanup_count
-            )
-            
-            if self.debug:
-                print_info(f"浏览器关闭成功,耗时: {cleanup_time:.2f}s")
-                
-        except Exception as e:
+        cleanup_errors = []
+
+        resources = [
+            ("page", "_page", "close"),
+            ("context", "_context", "close"),
+            ("browser", "_browser", "close"),
+            ("playwright", "_playwright", "stop"),
+        ]
+
+        for resource_name, attr_name, close_method in resources:
+            resource = getattr(self, attr_name)
+            if resource is None:
+                continue
+
+            try:
+                await getattr(resource, close_method)()
+            except Exception as e:
+                cleanup_errors.append(f"{resource_name}: {str(e)}")
+            finally:
+                setattr(self, attr_name, None)
+
+        # 记录清理时间
+        cleanup_time = time.time() - start_time
+        self.metrics.cleanup_count += 1
+        self.metrics.avg_cleanup_time = (
+            (self.metrics.avg_cleanup_time * (self.metrics.cleanup_count - 1) + cleanup_time)
+            / self.metrics.cleanup_count
+        )
+
+        if cleanup_errors:
             self.metrics.cleanup_failures += 1
-            print_error(f"关闭浏览器失败: {str(e)}")
+            print_warning(f"关闭浏览器时部分资源清理失败: {'; '.join(cleanup_errors)}")
+        elif self.debug:
+            print_info(f"浏览器关闭成功,耗时: {cleanup_time:.2f}s")
             
     async def __aenter__(self):
         """异步上下文管理器入口"""

@@ -26,7 +26,7 @@ class WXArticleFetcher:
     def __init__(self, wait_timeout: int = 10000):
         """初始化文章获取器"""
         self.wait_timeout = wait_timeout
-        self.controller = PlaywrightController()
+        self.controller = None
         self.browser_proxy_url = ""
         
         if cfg.get("proxy.enabled", False):
@@ -35,7 +35,7 @@ class WXArticleFetcher:
     async def Close(self):
         """关闭浏览器（异步）"""
         if self.controller:
-            await self.controller.Close()
+            await self.controller.close()
 
     async def get_article_content(self, url: str) -> Dict:
         """
@@ -75,11 +75,13 @@ class WXArticleFetcher:
         }
 
         try:
-            # 使用异步上下文管理器
-            async with PlaywrightController(
+            self.controller = PlaywrightController(
                 proxy_url=self.browser_proxy_url,
                 mobile_mode=True
-            ) as controller:
+            )
+
+            # 使用异步上下文管理器
+            async with self.controller as controller:
 
                 # 打开URL
                 success = await controller.open_url(url, timeout=self.wait_timeout)
@@ -665,6 +667,7 @@ class Web:
             # 创建新的事件循环
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
+            fetcher = None
 
             try:
                 # 创建 fetcher 实例
@@ -675,7 +678,13 @@ class Web:
 
                 return result
             finally:
+                if fetcher is not None:
+                    try:
+                        loop.run_until_complete(fetcher.Close())
+                    except Exception:
+                        pass
                 # 清理事件循环
+                asyncio.set_event_loop(None)
                 loop.close()
 
         except Exception as e:
